@@ -1,0 +1,21 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 本地调试用的沙箱 HOME（magpie 的试装环境）
+.sandbox/
+
+# 打包产物
+dist/
+*.tgz
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 日志与临时文件
+*.log
+tmp/

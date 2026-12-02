@@ -1,0 +1,17 @@
+{
+  "name": "magpie-plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "magpie 插件库：只收录 magpie 自己的扩展点（网关中间件、网关钩子、路由策略、工具、Web 搜索 API、页面、Agent、技能）",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "node scripts/check.mjs"
+  }
+}

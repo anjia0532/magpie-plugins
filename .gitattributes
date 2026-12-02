@@ -1,0 +1,10 @@
+# 统一按 LF 存档，避免 Windows 下换行符来回变化
+* text=auto eol=lf
+
+# 二进制与图片不做换行符转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.tgz binary
