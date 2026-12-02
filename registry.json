@@ -1,4 +1,14 @@
 {
   "version": 1,
-  "plugins": []
+  "plugins": [
+    {
+      "package": "@your-scope/scnet-auth",
+      "name": "超算互联网 · SCNet Token Plan",
+      "providers": ["scnet"],
+      "summary": {
+        "en": "Huawei Cloud SCNet Token Plan in magpie: browser sign-in on macOS, SMS code, or a pasted accessToken/key, with the plan's models and remaining Credits.",
+        "zh": "把超算互联网（SCNet）的 Token Plan 接入 magpie：支持浏览器登录（macOS）、手机验证码或粘贴 accessToken/Key，按套餐列出模型并显示剩余 Credits。"
+      }
+    }
+  ]
 }

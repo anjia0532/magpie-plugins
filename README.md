@@ -4,7 +4,13 @@
 
 本仓库只收录**magpie 自己的扩展点**：网关中间件、网关钩子、路由策略、工具、Web 搜索 API、页面、Agent 与技能。参考仓库 [magpie-community/plugins](https://github.com/magpie-community/plugins) 里另有一大类 OpenCode 供应商登录包（`@magpie-community/opencode-*-auth`），用于接入各家订阅套餐，**不属于本仓库的范围**。
 
-当前状态：**空骨架**。目录、清单、自检脚本已就位，还没有具体的插件包。
+当前状态：骨架 + 第一个插件 [`packages/scnet-auth`](./packages/scnet-auth)（超算互联网 Token Plan）。
+
+## 已收录
+
+| 插件 | 类型 | 说明 |
+| --- | --- | --- |
+| [`scnet-auth`](./packages/scnet-auth) | 供应商（provider `scnet`） | 把超算互联网的 Token Plan 接进 magpie：浏览器登录（macOS）、手机验证码、粘贴 accessToken/Key 三条路径，带套餐模型与 Credits 额度 |
 
 ## 目录结构
 

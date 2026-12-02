@@ -1,0 +1,30 @@
+{
+  "name": "@your-scope/scnet-auth",
+  "version": "0.1.0",
+  "description": "超算互联网（SCNet）Token Plan 接入 magpie：手机验证码 / 桌面端 accessToken / 浏览器会话三种登录，带 Credits 额度与套餐模型",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "opencode",
+    "opencode-plugin",
+    "scnet",
+    "token-plan"
+  ]
+}
