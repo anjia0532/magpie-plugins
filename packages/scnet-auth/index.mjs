@@ -124,6 +124,23 @@ function smsMethod() {
     }
   }
 
+  /**
+   * 提前发码，但**不阻塞**。
+   *
+   * `ask()` 是在画表单的时候调用的：这里一旦 await 网络请求，界面就会卡在
+   * 「正在提交」，输入框是灰的、打不了字。所以把发码挂到后台跑，错误留给
+   * authorize 阶段再报（那时已经有缓存好的 promise）。
+   */
+  function prefetch(phone) {
+    const hit = tickets.get(phone)
+    if (hit && Date.now() - hit.at < 300_000) return
+    const entry = { at: Date.now() }
+    entry.promise = sendPhoneCode(phone)
+    // 先占位，避免重复发码；失败由 authorize 里的 await 抛给用户。
+    entry.promise.catch(() => tickets.delete(phone))
+    tickets.set(phone, entry)
+  }
+
   return {
     type: "api",
     label: "手机验证码登录（自动领取模型 Key）",
@@ -131,13 +148,14 @@ function smsMethod() {
     prompts: [phonePrompt, codePrompt],
     async ask(inputs = {}) {
       if (!inputs.phone) return phonePrompt
-      const invalid = phoneError(inputs.phone)
+      const phone = String(inputs.phone).trim()
+      const invalid = phoneError(phone)
       if (invalid) throw new Error(invalid)
       if (!inputs.code) {
-        await ticketFor(String(inputs.phone).trim())
+        prefetch(phone)
         return {
           ...codePrompt,
-          message: `验证码已发送到 ${maskPhone(inputs.phone)}，5 分钟内有效`,
+          message: `验证码正在发往 ${maskPhone(phone)}（5 分钟内有效）；没收到就重新选择本登录方式再发一次`,
         }
       }
       return null
@@ -227,7 +245,7 @@ function browserMethod() {
   }
 }
 
-/** 三条登录路径共用：领 Key、拼 metadata、给出续期窗口。 */
+/** 三条登录路径共用：领 Key、拼 metadata。 */
 async function finish(session, { longToken, label } = {}) {
   try {
     const secret = await accountFromSession(session, { longToken })
@@ -243,13 +261,10 @@ async function finish(session, { longToken, label } = {}) {
       metadata.desktopToken = secret.desktopToken
       metadata.renewedAt = new Date().toISOString()
     }
-    return {
-      type: "success",
-      key: secret.apiKey,
-      metadata,
-      // 有长效票才谈得上自动续期；没有就不设过期时间，由用户自己重登。
-      ...(secret.desktopToken ? { expires: Date.now() + SESSION_TTL_MS } : {}),
-    }
+    // 不要给 api 账号塞 `expires`：magpie 把带过期时间的账号当成「临时凭据、
+    // 需要续期」，续期拿不到结果就会退回重新登录。续期只走 auth.refresh 与
+    // 请求失败时的带内重登。
+    return { type: "success", key: secret.apiKey, metadata }
   } catch (error) {
     return { type: "failed", error: error.message }
   }
