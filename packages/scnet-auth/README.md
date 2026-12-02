@@ -125,3 +125,19 @@ node --check index.mjs
 | `lib/browser.mjs` | macOS 浏览器会话读取与 Chromium `v10` Cookie 解密 |
 | `lib/accounts.mjs` | 移除本机保存的账号 |
 | `lib/keys.mjs` | Key / 手机号的形态校验与归一化 |
+| `scripts/make-icon.py` | 重画图标（Pillow）：输出 `icon.png` / `icon-512.png` |
+| `icon.svg` | 图标的矢量版（手写，跟生成的 PNG 同款造型） |
+
+### 图标
+
+magpie 一个插件有三处能显示图标，本插件三处用同一份 `icon.png`（128×128，2.1 KB）：
+
+| 位置 | 读哪里 |
+| --- | --- |
+| 插件市场卡片 | `package.json` 的 `magpie.icon`（PNG data URI） |
+| 供应商卡片 | `config.provider.scnet.icon` |
+| 账号 / 登录方式卡片 | `auth.icon` |
+
+后两处由 `index.mjs` 读 `package.json` 得到（读不到就留空，不拖累加载）。造型是原创造型——深蓝→青的圆角方块 + 白色六边形环 + 三个节点连线，不复制 SCNet 官方商标。
+
+改图标：编辑 `scripts/make-icon.py` 后运行 `python scripts/make-icon.py`，再把 `icon.png` base64 写回 `package.json` 的 `magpie.icon`（脚本会生成 `icon.datauri` 供粘贴）。

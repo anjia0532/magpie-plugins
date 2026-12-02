@@ -166,6 +166,20 @@ test("上游 401 时带内续期一次并重放（换新 Key）", async () => {
   }
 })
 
+test("图标：package.json 的 magpie.icon 同时给供应商卡片与账号卡片", async () => {
+  const { ICON } = await import("../index.mjs")
+  assert.match(ICON, /^data:image\/png;base64,/, "应是 PNG data URI")
+  const bytes = Buffer.from(ICON.split(",")[1], "base64")
+  assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "PNG magic")
+  assert.ok(bytes.length > 1000 && bytes.length < 64 * 1024, "图标大小应在 1KB~64KB")
+
+  const plugin = await SCNetAuthPlugin({ catalog: fakeCatalog([]) })
+  assert.equal(plugin.auth.icon, ICON, "账号卡片读 auth.icon")
+  const config = {}
+  await plugin.config(config)
+  assert.equal(config.provider.scnet.icon, ICON, "供应商卡片读 config.provider[].icon")
+})
+
 test("账号管理只在 magpie 宿主里出现", async () => {
   const plain = await SCNetAuthPlugin({ catalog: fakeCatalog([]) })
   assert.equal(plain.auth.methods.length, 3)

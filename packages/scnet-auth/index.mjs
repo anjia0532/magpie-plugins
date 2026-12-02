@@ -26,9 +26,26 @@ import {
   loginByPhoneCode, renewCredential, sendPhoneCode,
 } from "./lib/platform.mjs"
 import { isAbsolute } from "node:path"
+import { readFileSync } from "node:fs"
 
 /** 供应商 id：模型写作 `scnet/<模型 ID>`。 */
 export const ID = "scnet"
+
+/**
+ * 图标走 package.json 的 `magpie.icon`（data URI）：市场卡片读它，供应商卡片与
+ * 账号卡片读下面传给 `auth.icon` / `config.provider[].icon` 的同一份。
+ * 读不到就返回空串，不让图标拖累插件加载。
+ */
+function readIcon() {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+    return typeof manifest?.magpie?.icon === "string" ? manifest.magpie.icon : ""
+  } catch {
+    return ""
+  }
+}
+
+export const ICON = readIcon()
 
 const NPM = "@ai-sdk/openai-compatible"
 
@@ -302,6 +319,8 @@ export async function SCNetAuthPlugin(input = {}) {
         name: "超算互联网 · SCNet",
         npm: NPM,
         api: MODEL_BASE,
+        // 供应商卡片上的图标（与市场卡片同一份）。
+        ...(ICON ? { icon: ICON } : {}),
         // 兜底清单：登录后会被真实目录覆盖（含上下文与能力位）。
         models: modelsFrom([{
           id: "SCNet-Max", name: "SCNet-Max", context: 1_000_000, output: 256_000,
@@ -311,6 +330,8 @@ export async function SCNetAuthPlugin(input = {}) {
     },
     auth: {
       provider: ID,
+      // 登录方式与账号卡片上的图标。
+      ...(ICON ? { icon: ICON } : {}),
       // 有长效票的账号：过期前 30 分钟让 magpie 调一次 refresh。
       refreshLead: RENEW_LEAD_MS,
       // 登录票是一次性的服务端会话：续期成功后才写回新票。
