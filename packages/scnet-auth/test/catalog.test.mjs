@@ -87,6 +87,23 @@ test("转成 magpie 模型对象：能力位保守默认", () => {
   assert.equal(unknown.capabilities.input.image, false)
 })
 
+test("免费标记：SCNet-Max 带 free + 零 cost，其它模型不免费", () => {
+  const [max, other] = mergeCatalog([], ["SCNet-Max", "GLM-5.3"]).map((entry) =>
+    toModel(entry, { providerID: "scnet", npm: "n" }))
+  assert.equal(max.id, "SCNet-Max")
+  assert.equal(max.free, true, "SCNet-Max 应标为免费")
+  assert.equal(max.rate, 0)
+  assert.equal(max.rateWas, 0)
+  assert.deepEqual(max.cost, { input: 0, output: 0, cache: { read: 0, write: 0 } })
+  assert.equal(other.free, false)
+})
+
+test("免费标记：平台目录也列了 SCNet-Max 时，静态声明补上 free", () => {
+  const [entry] = mergeCatalog([{ id: "SCNet-Max", context: 4096 }], [])
+  assert.equal(entry.context, 4096, "平台给过的值保留")
+  assert.equal(entry.free, true, "free 这类空位由静态声明补")
+})
+
 test("目录缓存：TTL 内不重复拉取，失败保留上一次成功结果", async () => {
   let idCalls = 0
   let consoleCalls = 0

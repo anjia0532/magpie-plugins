@@ -62,6 +62,20 @@ magpie 用默认浏览器打开 SCNet 的 SSO 页，你在那边登录；插件�
 
 目录缓存 10 分钟；刷新失败保留上一次成功的结果，绝不让列表变空。`SCNet-Max` 置顶（限时免费、欠费仍可调用）。
 
+### 免费标记
+
+`SCNet-Max` 会带 magpie 的三个字段，模型列表里显示为免费：
+
+```js
+{ free: true, rate: 0, rateWas: 0, cost: { input: 0, output: 0, cache: { read: 0, write: 0 } } }
+```
+
+- `free: true`：不消耗套餐积分（magpie 自己的字段，qoder / codearts 等插件同款）。
+- `rate` / `rateWas`：消耗系数与折扣前系数，`0` 表示不计费。
+- `cost` 全 0：按 token 计价的展示字段。
+
+平台目录如果也列了 `SCNet-Max`，它给的上下文等值保留，`free` 这类空位由静态声明补上（只补缺不覆盖）。要给别的模型标免费，在 [`lib/catalog.mjs`](./lib/catalog.mjs) 的条目上加 `free: true` 即可。
+
 ## 额度
 
 只有浏览器登录会带控制台会话，账号下显示剩余 Credits、已用 / 总额、百分比与到期时间。Credits 由 SCNet 按模型折算，不等于 token 数。额度查询绑定登录时选中的套餐，换套餐要重新浏览器登录一次。

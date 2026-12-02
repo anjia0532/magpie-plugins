@@ -24,6 +24,8 @@ export const STATIC_MODELS = [{
   video: false,
   toolcall: true,
   reasoning: true,
+  /** magpie 的「免费」标记：不消耗套餐积分。 */
+  free: true,
 }]
 
 const asObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : undefined)
@@ -150,15 +152,23 @@ export function mergeCatalog(consoleEntries, upstreamIds) {
  *
  * 能力位「不知道」时按保守默认处理：图片/视频 false、工具调用 true、深度思考 false。
  * 上游没公布的能力，宁可少报也不要谎报支持。
+ *
+ * 免费标记走 magpie 自己的三个字段（与 qoder / codearts 等插件一致）：
+ * `free: true` 表示不消耗套餐积分，`cost` 全 0，`rate` / `rateWas` 是消耗系数与折扣前系数。
  */
 export function toModel(entry, { providerID, npm, url = MODEL_BASE } = {}) {
   const id = entry.id
   const image = entry.images === true
+  const free = entry.free === true
   return {
     id,
     name: entry.name || id,
     providerID,
     api: { id, url, npm },
+    status: "active",
+    headers: {},
+    options: {},
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
     limit: { context: entry.context ?? 0, output: entry.output ?? 0 },
     capabilities: {
       temperature: true,
@@ -169,6 +179,12 @@ export function toModel(entry, { providerID, npm, url = MODEL_BASE } = {}) {
       output: { text: true, image: false, audio: false, video: false, pdf: false },
       interleaved: false,
     },
+    release_date: "",
+    variants: {},
+    // magpie 自己的：免费（不消耗套餐积分）、消耗系数、折扣前系数。
+    free,
+    rate: 0,
+    rateWas: 0,
   }
 }
 

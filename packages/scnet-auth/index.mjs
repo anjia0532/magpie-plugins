@@ -305,7 +305,7 @@ export async function SCNetAuthPlugin(input = {}) {
         // 兜底清单：登录后会被真实目录覆盖（含上下文与能力位）。
         models: modelsFrom([{
           id: "SCNet-Max", name: "SCNet-Max", context: 1_000_000, output: 256_000,
-          images: true, toolcall: true, reasoning: true,
+          images: true, toolcall: true, reasoning: true, free: true,
         }]),
       }
     },
