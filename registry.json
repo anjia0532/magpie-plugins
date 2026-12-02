@@ -6,8 +6,8 @@
       "name": "超算互联网 · SCNet Token Plan",
       "providers": ["scnet"],
       "summary": {
-        "en": "Huawei Cloud SCNet Token Plan in magpie: browser sign-in on macOS, SMS code, or a pasted accessToken/key, with the plan's models and remaining Credits.",
-        "zh": "把超算互联网（SCNet）的 Token Plan 接入 magpie：支持浏览器登录（macOS）、手机验证码或粘贴 accessToken/Key，按套餐列出模型并显示剩余 Credits。"
+        "en": "Huawei Cloud SCNet in magpie: SMS-code, accessToken or browser sign-in, automatic 6-hour renewal with key reuse, and a model catalog carrying context length plus image, tool-call and reasoning capabilities.",
+        "zh": "把超算互联网（SCNet）接入 magpie：支持手机验证码、accessToken 或浏览器登录，每 6 小时自动续期并复用可用 Key，模型列表带上下文长度与识图、工具调用、深度思考能力位。"
       }
     }
   ]

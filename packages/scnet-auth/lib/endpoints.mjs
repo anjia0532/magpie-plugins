@@ -19,12 +19,14 @@ export const CLIENT_UA = `scnet-client/${CLIENT_VERSION}`
 /** 一次平台请求的超时。 */
 export const TIMEOUT_MS = 15_000
 
-/** 控制台读取（额度、套餐、已有 Key）。 */
+/** 控制台读取（额度、套餐、已有 Key、模型目录）。 */
 export const CONSOLE = {
   profile: "/user/users/current-user-info",
   plans: "/charge/account/currentuser/tokenplan/list",
   key: "/llm/api-key/token-plan/query",
   catalog: "/llm/api/package/overview?packageType=TokenPlan",
+  /** 平台模型目录：带上下文长度与图片/工具/思考等能力位。 */
+  models: "/llm/api/console/model",
 }
 
 /**

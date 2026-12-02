@@ -355,3 +355,38 @@ export async function accountFromSession(session, { longToken, ...options } = {}
   if (isText(ticket)) secret.desktopToken = ticket
   return secret
 }
+
+/**
+ * 续期：用长效票（登录响应里的 `token`，默认 7 天）重登一次。
+ *
+ * 先探活已保存的模型 Key——**还活着就复用，只刷新登录票**，避免每次续期都在平台
+ * 新建一把活动 Key；只有 Key 真的不可用（被撤销 / 被风控）才重新领取。
+ */
+export async function renewCredential(secret = {}, options = {}) {
+  const ticket = String(secret.desktopToken ?? "").trim()
+  if (!ticket) {
+    throw new ScnetError("账号没有长效登录票，请重新用短信验证码或 accessToken 登录", "expired")
+  }
+  const session = await loginByDesktopToken(ticket, options)
+  const current = String(secret.apiKey ?? "").trim()
+  if (isText(current) && !current.includes("*") && await keyWorks(current, options)) {
+    return {
+      ...secret,
+      apiKey: current,
+      // 重登有时会换发新票；有新的就用新的，否则沿用旧的。
+      desktopToken: session.longToken || ticket,
+      userId: session.userId || secret.userId || "",
+      userName: session.userName || secret.userName || "",
+    }
+  }
+  const fresh = await accountFromSession(session, { longToken: session.longToken || ticket, ...options })
+  return { ...secret, ...fresh }
+}
+
+/** 平台模型目录：带 `maxToken` 与 `modalities` / `tags` / `protocols`，需要平台会话。 */
+export async function consoleModels(longToken, options = {}) {
+  const session = await loginByDesktopToken(longToken, options)
+  const data = await acx(session, "GET", "/llm/api/console/model", {}, undefined, options)
+  if (Array.isArray(data)) return data
+  return Array.isArray(data?.data) ? data.data : []
+}

@@ -1,7 +1,7 @@
 {
   "name": "@your-scope/scnet-auth",
-  "version": "0.1.0",
-  "description": "超算互联网（SCNet）Token Plan 接入 magpie：手机验证码 / 桌面端 accessToken / 浏览器会话三种登录，带 Credits 额度与套餐模型",
+  "version": "0.2.0",
+  "description": "超算互联网（SCNet）接入 magpie：手机验证码 / accessToken / 浏览器会话三种登录，自动续期，模型带上下文与图片/工具/思考能力位",
   "type": "module",
   "main": "./index.mjs",
   "exports": {

@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
-  accountFromSession, ensureModelKey, findKey, keyWorks, listModelIds, loginByDesktopToken,
-  loginByPhoneCode, looksLikeJwt, mergeCookie, primaryClusterUser, sendPhoneCode,
+  accountFromSession, consoleModels, ensureModelKey, findKey, keyWorks, listModelIds, loginByDesktopToken,
+  loginByPhoneCode, looksLikeJwt, mergeCookie, primaryClusterUser, renewCredential, sendPhoneCode,
 } from "../lib/platform.mjs"
 
 const json = (data, status = 200, headers = {}) =>
@@ -151,4 +151,57 @@ test("探活与目录读取", async () => {
 
   const denied = router([["/models", () => json({}, 403)]])
   assert.equal(await keyWorks("sk-a", { fetchImpl: denied.fetchImpl }), false)
+})
+
+test("续期：旧 Key 还活着就复用，只刷新登录票", async () => {
+  const { fetchImpl } = router([
+    ["loginDesktopClientByToken.action", () => json(
+      { code: "0", data: { "X-Jwt-Access-Token": "jwt-3", token: "long-2", id: 42, userName: "张三" } },
+      200, { "set-cookie": "Token=t3; jsessionid=j3" },
+    )],
+    ["/models", () => json({ data: [] })],
+  ])
+  const renewed = await renewCredential({ apiKey: "sk-alive", desktopToken: "long-1" }, { fetchImpl })
+  assert.equal(renewed.apiKey, "sk-alive", "探活通过就不要再领一把新 Key")
+  assert.equal(renewed.desktopToken, "long-2", "重登换发了新票就用新票")
+  assert.equal(renewed.userId, "42")
+  assert.equal(renewed.userName, "张三")
+})
+
+test("续期：Key 不可用时重新领取", async () => {
+  let probe = 0
+  const { fetchImpl } = router([
+    ["loginDesktopClientByToken.action", () => json(
+      { code: "0", data: { "X-Jwt-Access-Token": "jwt-4", token: "long-2", id: 42 } },
+      200, { "set-cookie": "Token=t4" },
+    )],
+    ["/models", () => {
+      probe += 1
+      return probe === 1 ? json({}, 401) : json({ data: [] })
+    }],
+    ["createActivityApiKey", () => json({ code: "0", data: { apiKey: "sk-fresh" } })],
+  ])
+  const renewed = await renewCredential({ apiKey: "sk-dead", desktopToken: "long-1" }, { fetchImpl })
+  assert.equal(renewed.apiKey, "sk-fresh")
+  assert.equal(renewed.desktopToken, "long-2")
+})
+
+test("续期：没有长效票时明确要求重新登录", async () => {
+  await assert.rejects(renewCredential({ apiKey: "sk-a" }), (error) => {
+    assert.equal(error.kind, "expired")
+    assert.match(error.message, /长效登录票/)
+    return true
+  })
+})
+
+test("平台模型目录：解出 data 数组", async () => {
+  const { fetchImpl, calls } = router([
+    ["loginDesktopClientByToken.action", () => json(
+      { code: "0", data: { "X-Jwt-Access-Token": "jwt-5" } }, 200, { "set-cookie": "Token=t5" },
+    )],
+    ["/llm/api/console/model", () => json({ code: "0", data: [{ modelName: "GLM-5.3" }] })],
+  ])
+  const rows = await consoleModels("long-1", { fetchImpl })
+  assert.deepEqual(rows, [{ modelName: "GLM-5.3" }])
+  assert.ok(calls.some((call) => call.url.includes("/acx/llm/api/console/model")))
 })

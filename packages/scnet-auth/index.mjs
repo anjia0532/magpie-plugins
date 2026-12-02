@@ -1,24 +1,29 @@
 /**
- * SCNet（超算互联网）Token Plan 的 magpie 插件。
+ * SCNet（超算互联网）的 magpie 插件。
  *
- * 三条登录路径，落盘的结果都一样：一把长效的模型 Key（`sk-…`）。
+ * 三条登录路径，落盘的结果都一样：一把长效模型 Key（`sk-…`）。
  *
- *   1. 浏览器登录（macOS）：读默认浏览器里 scnet.cn 的会话 → 控制台已有 Token Plan Key
- *      + 套餐 + 模型 + Credits。只读，不创建 Key。
- *   2. 手机验证码：平台面短信登录 → 自动领取 / 创建模型 Key（Windows、无桌面环境可用）。
- *   3. 粘贴 accessToken（JWT）或现成的模型 Key。
+ *   1. 短信验证码：平台面短信登录 → 自动领取模型 Key（任意系统可用，主推）。
+ *   2. 粘贴 accessToken（JWT）/ 现成模型 Key：accessToken 会换会话领 Key 并留下长效票。
+ *   3. 浏览器登录（macOS）：读默认浏览器里 scnet.cn 的会话 → 控制台已有 Token Plan Key。
  *
  * 模型面是标准 OpenAI Chat（`https://api.scnet.cn/api/llm/v1`），请求一律重新签名成
  * 本账号的 Bearer，客户端自带的鉴权头会被丢掉。
+ *
+ * 自动续期：登录票默认 7 天有效，插件按 6 小时节奏用它在平台重登一次；重登后先探活
+ * 现有 Key，还活着就复用（只刷新登录票），避免每次续期都在平台新建一把 Key。上游
+ * 返回 401/403 时还会带内续期一次并重放该请求。
  */
 
 import { MODEL_BASE } from "./lib/endpoints.mjs"
-import { normalizeKey, keyTail, maskPhone, shapeOk, stripBearer } from "./lib/keys.mjs"
+import { keyTail, maskPhone, normalizeKey, shapeOk, stripBearer } from "./lib/keys.mjs"
 import { accountInfo, usage } from "./lib/console.mjs"
 import { accountManagement } from "./lib/accounts.mjs"
 import { startBrowserLogin } from "./lib/browser.mjs"
+import { createCatalog, toModel } from "./lib/catalog.mjs"
 import {
-  accountFromSession, keyWorks, listModelIds, loginByDesktopToken, loginByPhoneCode, sendPhoneCode,
+  accountFromSession, consoleModels, listModelIds, loginByDesktopToken,
+  loginByPhoneCode, renewCredential, sendPhoneCode,
 } from "./lib/platform.mjs"
 import { isAbsolute } from "node:path"
 
@@ -26,11 +31,14 @@ import { isAbsolute } from "node:path"
 export const ID = "scnet"
 
 const NPM = "@ai-sdk/openai-compatible"
-const DEFAULT_MODEL = "DeepSeek-V4.1-Flash-1017-Event"
-/** 什么都读不到时的兜底清单（SCNet 的通用型号 + DeepSeek 活动套餐型号）。 */
-const FALLBACK_MODELS = [DEFAULT_MODEL, "SCNet-Max"]
 
-const phoneError = (value) => /^1\d{10}$/.test(String(value ?? "").trim())
+/** 续期节奏：与参考实现的 6 小时定时续期对齐。 */
+const RENEW_LEAD_MS = 30 * 60 * 1000
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000
+/** 带内续期（401/403 后重登）的冷却，避免并发风暴。 */
+const INBAND_RENEW_COOLDOWN_MS = 30 * 1000
+
+const phoneError = (value) => /^1[3-9]\d{9}$/.test(String(value ?? "").trim())
   ? undefined
   : "请输入 11 位大陆手机号"
 
@@ -38,32 +46,28 @@ const codeError = (value) => /^\d{6}$/.test(String(value ?? "").trim())
   ? undefined
   : "请输入短信里的 6 位数字验证码"
 
-/** 逗号 / 换行分隔的模型 ID 列表，去重且不合法就抛错。 */
+/**
+ * 逗号 / 换行分隔的模型 ID。
+ *
+ * 这里**不能抛错**：magpie 在插件加载阶段就会调 `provider.models`，一条脏数据
+ * （例如老记录里的 `null`）抛出去会让整个插件「没有加载成功」。一律退化成空列表。
+ */
 export function modelIds(value) {
-  if (value === undefined || value === "") return []
-  if (typeof value !== "string") throw new Error("模型 ID 必须是逗号或换行分隔的文本")
-  const ids = value.split(/[,，\n]/).map((id) => id.trim()).filter(Boolean)
-  if (ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id))) {
-    throw new Error("模型 ID 只能用字母、数字和 . _ : -，请从控制台复制完整 ID")
-  }
+  const text = Array.isArray(value) ? value.join(",") : value
+  if (typeof text !== "string" || !text.trim()) return []
+  const ids = text.split(/[,，\n]/).map((id) => id.trim()).filter(Boolean)
+  if (ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id))) return []
   return [...new Set(ids)]
 }
 
-function model(id, known) {
+/** 账号记录里的凭据与身份（auth 记录的形状在两条链路间略有不同）。 */
+function secretOf(auth = {}) {
+  const metadata = auth?.metadata ?? {}
   return {
-    ...known,
-    id,
-    name: known?.name ?? id,
-    providerID: ID,
-    api: { id, url: MODEL_BASE, npm: NPM },
-    // SCNet 没有公布上下文与输出上限，0 表示"未指定"。
-    limit: known?.limit ?? { context: 0, output: 0 },
-    capabilities: known?.capabilities ?? {
-      reasoning: true,
-      toolcall: true,
-      input: { text: true },
-      output: { text: true },
-    },
+    apiKey: typeof auth?.key === "string" ? auth.key.trim() : "",
+    desktopToken: String(metadata.desktopToken ?? auth?.desktopToken ?? "").trim(),
+    userId: String(metadata.scnetUserId ?? "").trim(),
+    userName: String(metadata.scnetUser ?? "").trim(),
   }
 }
 
@@ -72,6 +76,26 @@ function requireKey(auth) {
     throw new Error("缺少超算互联网模型 Key，请重新登录")
   }
   return auth.key.trim()
+}
+
+/** 平台目录 + 模型面 id 的合并目录，10 分钟 TTL。 */
+const catalog = createCatalog({
+  fetchIds: (apiKey) => listModelIds(apiKey),
+  fetchConsole: (longToken) => consoleModels(longToken),
+})
+
+const modelBase = { providerID: ID, npm: NPM, url: MODEL_BASE }
+
+/** 模型目录里的条目 → magpie 模型对象；拿不到的能力位按保守默认处理。 */
+function modelsFrom(entries) {
+  return Object.fromEntries(entries.map((entry) => [entry.id, toModel(entry, modelBase)]))
+}
+
+/** 固定清单（套餐模型）与目录条目取交集，顺带补上能力位。 */
+function plannedModels(ids, entries) {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]))
+  const byFold = new Map(entries.map((entry) => [entry.id.toLowerCase(), entry]))
+  return ids.map((id) => byId.get(id) ?? byFold.get(id.toLowerCase()) ?? { id, name: id })
 }
 
 /** 手机验证码：两段式（手机号 → 验证码），发码只在需要时发生一次。 */
@@ -129,21 +153,7 @@ function smsMethod() {
       } catch (error) {
         return { type: "failed", error: error.message }
       }
-      try {
-        const secret = await accountFromSession(session)
-        return {
-          type: "success",
-          key: secret.apiKey,
-          metadata: {
-            email: `超算互联网 · ${session.userName || maskPhone(phone)}`,
-            scnetUserId: session.userId,
-            models: "",
-            quota: "skip",
-          },
-        }
-      } catch (error) {
-        return { type: "failed", error: error.message }
-      }
+      return finish(session, { label: maskPhone(phone) })
     },
   }
 }
@@ -174,21 +184,7 @@ function tokenMethod() {
         } catch (error) {
           return { type: "failed", error: error.message }
         }
-        try {
-          const secret = await accountFromSession(session, { longToken: raw })
-          return {
-            type: "success",
-            key: secret.apiKey,
-            metadata: {
-              email: `超算互联网 · ${session.userName || keyTail(secret.apiKey)}`,
-              scnetUserId: session.userId,
-              models: "",
-              quota: "skip",
-            },
-          }
-        } catch (error) {
-          return { type: "failed", error: error.message }
-        }
+        return finish(session, { longToken: raw })
       }
 
       const key = normalizeKey(raw)
@@ -211,9 +207,11 @@ function tokenMethod() {
       } catch {
         // 没网也要能先把账号存下来。
       }
+      catalog.invalidate()
       return {
         type: "success",
         key,
+        // 没有长效票：这个账号续期只能靠重新登录。
         metadata: { email: `超算互联网 · 手动 Key ${keyTail(key)}`, models: "", quota: "skip" },
       }
     },
@@ -229,32 +227,100 @@ function browserMethod() {
   }
 }
 
+/** 三条登录路径共用：领 Key、拼 metadata、给出续期窗口。 */
+async function finish(session, { longToken, label } = {}) {
+  try {
+    const secret = await accountFromSession(session, { longToken })
+    catalog.invalidate()
+    const metadata = {
+      email: `超算互联网 · ${session.userName || label || keyTail(secret.apiKey)}`,
+      scnetUserId: secret.userId || "",
+      scnetUser: secret.userName || "",
+      models: "",
+      quota: "skip",
+    }
+    if (secret.desktopToken) {
+      metadata.desktopToken = secret.desktopToken
+      metadata.renewedAt = new Date().toISOString()
+    }
+    return {
+      type: "success",
+      key: secret.apiKey,
+      metadata,
+      // 有长效票才谈得上自动续期；没有就不设过期时间，由用户自己重登。
+      ...(secret.desktopToken ? { expires: Date.now() + SESSION_TTL_MS } : {}),
+    }
+  } catch (error) {
+    return { type: "failed", error: error.message }
+  }
+}
+
 export async function SCNetAuthPlugin(input = {}) {
+  // 测试可注入假目录 / 假续期；magpie 宿主不会传这些字段。
+  const store = input.catalog ?? catalog
+  const renew = input.renewCredential ?? renewCredential
   const management = input.project?.id === "magpie"
     && typeof input.directory === "string" && isAbsolute(input.directory)
     && typeof input.client?.auth?.remove === "function"
     ? [accountManagement({ directory: input.directory, client: input.client, providerId: ID })]
     : []
 
+  let lastInBandRenewAt = 0
+
+  /** 401/403 后带内续期一次，返回新 Key（失败返回空）。 */
+  async function renewInBand(auth) {
+    if (Date.now() - lastInBandRenewAt < INBAND_RENEW_COOLDOWN_MS) return ""
+    lastInBandRenewAt = Date.now()
+    try {
+      const renewed = await renew(secretOf(auth))
+      store.invalidate()
+      return renewed?.apiKey || ""
+    } catch {
+      return ""
+    }
+  }
+
   return {
     async config(config) {
       config.provider ??= {}
       config.provider[ID] ??= {
-        name: "超算互联网 · SCNet Token Plan",
+        name: "超算互联网 · SCNet",
         npm: NPM,
         api: MODEL_BASE,
-        models: Object.fromEntries(FALLBACK_MODELS.map((id) => [id, {
-          name: id,
-          limit: { context: 0, output: 0 },
-          reasoning: true,
-          tool_call: true,
-        }])),
+        // 兜底清单：登录后会被真实目录覆盖（含上下文与能力位）。
+        models: modelsFrom([{
+          id: "SCNet-Max", name: "SCNet-Max", context: 1_000_000, output: 256_000,
+          images: true, toolcall: true, reasoning: true,
+        }]),
       }
     },
     auth: {
       provider: ID,
-      methods: [browserMethod(), smsMethod(), tokenMethod(), ...management],
+      // 有长效票的账号：过期前 30 分钟让 magpie 调一次 refresh。
+      refreshLead: RENEW_LEAD_MS,
+      // 登录票是一次性的服务端会话：续期成功后才写回新票。
+      rotating: true,
+      methods: [smsMethod(), tokenMethod(), browserMethod(), ...management],
       usage,
+      /** magpie 的续期钩子：用长效票重登，复用还活着的 Key。 */
+      async refresh(auth) {
+        const secret = secretOf(auth)
+        if (!secret.desktopToken) return undefined
+        const renewed = await renew(secret)
+        store.invalidate()
+        return {
+          type: "api",
+          key: renewed.apiKey,
+          metadata: {
+            ...(auth?.metadata ?? {}),
+            ...(renewed.userId ? { scnetUserId: renewed.userId } : {}),
+            ...(renewed.userName ? { scnetUser: renewed.userName } : {}),
+            desktopToken: renewed.desktopToken,
+            renewedAt: new Date().toISOString(),
+          },
+          expires: Date.now() + SESSION_TTL_MS,
+        }
+      },
       async loader(getAuth) {
         requireKey(await getAuth())
         return {
@@ -269,14 +335,36 @@ export async function SCNetAuthPlugin(input = {}) {
               || url.username || url.password || url.hash) {
               throw new Error("拒绝转发到 SCNet Chat Completions 以外的地址")
             }
-            const key = requireKey(await getAuth())
-            const headers = new Headers(request.headers)
-            for (const name of ["authorization", "x-api-key", "x-goog-api-key", "cookie", "proxy-authorization"]) {
-              headers.delete(name)
+            request.signal.throwIfAborted()
+
+            // 请求体只读一次成字节，续期重放时才能再造一个 Request
+            // （undici 不允许用已用过的 Request 再构造一个）。
+            const body = request.body ? await request.arrayBuffer() : undefined
+            const template = new Headers(request.headers)
+            const sign = (key) => {
+              const headers = new Headers(template)
+              for (const name of ["authorization", "x-api-key", "x-goog-api-key", "cookie", "proxy-authorization"]) {
+                headers.delete(name)
+              }
+              headers.set("authorization", `Bearer ${key}`)
+              // 保留 body、工具调用、流式与取消；绝不跟随重定向，也不解析上游响应。
+              return new Request(url, {
+                method: request.method,
+                headers,
+                body: body ? Buffer.from(body) : undefined,
+                redirect: "error",
+                signal: request.signal,
+              })
             }
-            headers.set("authorization", `Bearer ${key}`)
-            // 保留 body、工具调用、流式与取消；绝不跟随重定向，也不解析上游响应。
-            return fetch(new Request(request, { headers, redirect: "error" }))
+
+            const auth = await getAuth()
+            const first = await fetch(sign(requireKey(auth)))
+            if (first.status !== 401 && first.status !== 403) return first
+
+            // 401/403：带内续期一次后重放（请求体未被消费，可直接复用）。
+            const renewed = await renewInBand(auth)
+            if (!renewed) return first
+            return fetch(sign(renewed))
           },
         }
       },
@@ -284,19 +372,20 @@ export async function SCNetAuthPlugin(input = {}) {
     provider: {
       id: ID,
       async models(provider, { auth } = {}) {
-        if (auth?.type !== "api") return provider.models
-        // 浏览器登录时只列套餐内的模型；手动登录则读一次模型面的真实目录。
-        const planned = modelIds(auth.metadata?.models)
-        if (planned.length) {
-          return Object.fromEntries(planned.map((id) => [id, model(id, provider.models?.[id])]))
-        }
+        // 加载期就会调到这里：任何异常都必须退化成兜底表，不能让插件加载失败。
         try {
-          const ids = await listModelIds(requireKey(auth))
-          if (ids.length) {
-            return Object.fromEntries(ids.map((id) => [id, model(id, provider.models?.[id])]))
+          if (auth?.type !== "api") return provider.models
+          const secret = secretOf(auth)
+          const entries = await store.get({ apiKey: secret.apiKey, longToken: secret.desktopToken })
+          // 浏览器登录的账号只列套餐内的模型；其余列出目录全集。
+          const planned = modelIds(auth.metadata?.models)
+          if (planned.length) {
+            const picked = plannedModels(planned, entries)
+            if (picked.length) return modelsFrom(picked)
           }
+          if (entries.length) return modelsFrom(entries)
         } catch {
-          // 目录读不到就退回兜底表，不影响已有账号调用。
+          // 掉到兜底表。
         }
         return provider.models
       },
